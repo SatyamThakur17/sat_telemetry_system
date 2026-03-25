@@ -1,0 +1,1283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SAT-IND-01 · Telemetry Ingestion System</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg0: #04060f;
+  --bg1: #080d1a;
+  --bg2: #0d1525;
+  --bg3: #111d30;
+  --bg4: #162238;
+  --accent: #00e5a0;
+  --accent2: #00b8d4;
+  --accent3: #7c5cfc;
+  --warn: #f5a623;
+  --danger: #ff4757;
+  --ok: #2ed573;
+  --text0: #e8f4f8;
+  --text1: #8fb4cc;
+  --text2: #4a7a99;
+  --mono: 'Space Mono', monospace;
+  --sans: 'Syne', sans-serif;
+  --border: rgba(0,229,160,0.12);
+  --border2: rgba(0,184,212,0.18);
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg0); color: var(--text0); font-family: var(--sans); overflow-x: hidden; }
+
+/* SCANLINE OVERLAY */
+body::before {
+  content: '';
+  position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+}
+
+/* HEADER */
+.header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 24px;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 100;
+}
+.header-left { display: flex; align-items: center; gap: 16px; }
+.logo { font-family: var(--sans); font-size: 18px; font-weight: 800; letter-spacing: -0.01em; color: var(--accent); }
+.logo span { color: var(--text1); font-weight: 400; font-size: 13px; margin-left: 8px; letter-spacing: 0.08em; font-family: var(--mono); }
+.header-pills { display: flex; gap: 8px; }
+.pill {
+  font-family: var(--mono); font-size: 10px; padding: 3px 10px;
+  border-radius: 20px; border: 1px solid; letter-spacing: 0.08em;
+}
+.pill-live { border-color: var(--accent); color: var(--accent); animation: blink 1.4s infinite; }
+.pill-db { border-color: var(--accent2); color: var(--accent2); }
+.pill-alert { border-color: var(--warn); color: var(--warn); }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+.header-stats { display: flex; gap: 20px; font-family: var(--mono); font-size: 11px; color: var(--text1); }
+.hstat { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.hstat-val { font-size: 15px; font-weight: 700; color: var(--text0); }
+.hstat-val.ok { color: var(--ok); }
+.hstat-val.warn { color: var(--warn); }
+.hstat-val.danger { color: var(--danger); }
+
+/* LAYOUT */
+.layout {
+  display: grid;
+  grid-template-columns: 300px 1fr 300px;
+  grid-template-rows: 260px 1fr;
+  gap: 1px;
+  height: calc(100vh - 53px);
+  background: var(--border);
+}
+.panel {
+  background: var(--bg1);
+  overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.panel-globe { grid-column: 1; grid-row: 1; }
+.panel-metrics { grid-column: 2; grid-row: 1; }
+.panel-alerts { grid-column: 3; grid-row: 1; }
+.panel-stream { grid-column: 1; grid-row: 2; }
+.panel-query { grid-column: 2; grid-row: 2; }
+.panel-archive { grid-column: 3; grid-row: 2; }
+
+.panel-title {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em;
+  color: var(--text2); padding: 10px 14px 6px;
+  border-bottom: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center;
+  flex-shrink: 0;
+}
+.panel-title .badge {
+  font-size: 9px; padding: 1px 6px; border-radius: 3px;
+  background: rgba(0,229,160,0.1); color: var(--accent); border: 1px solid rgba(0,229,160,0.2);
+}
+
+/* GLOBE */
+#globe-canvas { width: 100%; flex: 1; display: block; }
+
+/* METRICS GRID */
+.metrics-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 1px; flex: 1; background: var(--border);
+}
+.metric-cell {
+  background: var(--bg1); padding: 14px 12px;
+  display: flex; flex-direction: column; justify-content: space-between;
+  position: relative; overflow: hidden;
+}
+.metric-cell::after {
+  content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px;
+  background: var(--accent); transform: scaleX(0); transform-origin: left;
+  transition: transform 0.3s ease;
+}
+.metric-cell.updated::after { transform: scaleX(1); animation: flash-bar 0.4s ease forwards; }
+@keyframes flash-bar { 0%{transform:scaleX(1)} 100%{transform:scaleX(0)} }
+.metric-label { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: var(--text2); }
+.metric-val { font-size: 22px; font-weight: 700; color: var(--text0); line-height: 1; margin: 4px 0; }
+.metric-val.ok { color: var(--ok); }
+.metric-val.warn { color: var(--warn); }
+.metric-val.danger { color: var(--danger); }
+.metric-sub { font-family: var(--mono); font-size: 9px; color: var(--text2); }
+.sparkline { height: 28px; width: 100%; margin-top: 6px; }
+
+/* ALERTS */
+.alerts-list { flex: 1; overflow-y: auto; padding: 6px; }
+.alert-item {
+  font-family: var(--mono); font-size: 10px; padding: 7px 10px;
+  border-radius: 3px; margin-bottom: 4px; border-left: 3px solid;
+  animation: slide-in 0.3s ease;
+}
+@keyframes slide-in { from{opacity:0;transform:translateX(10px)} to{opacity:1;transform:translateX(0)} }
+.alert-item.crit { background: rgba(255,71,87,0.08); border-color: var(--danger); color: #ff8a94; }
+.alert-item.warn { background: rgba(245,166,35,0.08); border-color: var(--warn); color: #f5c26a; }
+.alert-item.info { background: rgba(0,229,160,0.06); border-color: var(--accent); color: #6fffd4; }
+.alert-time { color: var(--text2); font-size: 9px; margin-bottom: 2px; }
+.alerts-list::-webkit-scrollbar { width: 3px; }
+.alerts-list::-webkit-scrollbar-thumb { background: var(--border2); }
+
+/* STREAM */
+.stream-body { flex: 1; overflow-y: auto; padding: 6px 8px; font-family: var(--mono); font-size: 10px; line-height: 1.7; }
+.stream-body::-webkit-scrollbar { width: 3px; }
+.stream-body::-webkit-scrollbar-thumb { background: var(--border); }
+.sp { display: block; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.03); word-break: break-all; }
+.sp.POWER { color: #5af7b0; }
+.sp.THERMAL { color: #54d4e8; }
+.sp.ADCS { color: #b794f4; }
+.sp.PAYLOAD { color: #fbbf24; }
+.sp.COMMS { color: #60a5fa; }
+.sp.anomaly { color: #ff6b7a; }
+
+/* QUERY PANEL */
+.query-body { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.query-tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.qtab {
+  font-family: var(--mono); font-size: 10px; padding: 8px 14px;
+  color: var(--text2); cursor: pointer; border-bottom: 2px solid transparent;
+  transition: all 0.2s;
+}
+.qtab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.query-editor-wrap { flex-shrink: 0; padding: 8px; border-bottom: 1px solid var(--border); position: relative; }
+#sql-editor {
+  width: 100%; background: var(--bg2); color: #a0ffcc;
+  font-family: var(--mono); font-size: 10.5px; line-height: 1.6;
+  border: 1px solid var(--border); border-radius: 4px;
+  padding: 8px 10px; resize: none; outline: none;
+  height: 90px; caret-color: var(--accent);
+}
+.query-run-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.btn {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em;
+  padding: 5px 14px; border-radius: 3px; border: 1px solid; cursor: pointer;
+  transition: all 0.15s; background: transparent;
+}
+.btn-run { border-color: var(--accent); color: var(--accent); }
+.btn-run:hover { background: rgba(0,229,160,0.1); }
+.btn-clear { border-color: var(--text2); color: var(--text2); }
+.btn-clear:hover { background: rgba(255,255,255,0.05); }
+.btn-export { border-color: var(--accent3); color: var(--accent3); }
+.btn-export:hover { background: rgba(124,92,252,0.1); }
+.query-time { font-family: var(--mono); font-size: 9px; color: var(--text2); margin-left: auto; }
+.query-results { flex: 1; overflow: auto; padding: 0; }
+.query-results::-webkit-scrollbar { width: 3px; height: 3px; }
+.query-results::-webkit-scrollbar-thumb { background: var(--border); }
+.results-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 10px; }
+.results-table th {
+  background: var(--bg2); color: var(--accent2); padding: 6px 10px;
+  border-bottom: 1px solid var(--border2); text-align: left;
+  font-size: 9px; letter-spacing: 0.08em; position: sticky; top: 0;
+  white-space: nowrap;
+}
+.results-table td { padding: 5px 10px; border-bottom: 1px solid rgba(255,255,255,0.03); color: var(--text1); white-space: nowrap; }
+.results-table tr:hover td { background: rgba(0,229,160,0.03); }
+.no-results { padding: 20px; text-align: center; color: var(--text2); font-family: var(--mono); font-size: 11px; }
+
+.sql-presets { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.preset-btn {
+  font-family: var(--mono); font-size: 9px; padding: 3px 8px;
+  border-radius: 2px; border: 1px solid var(--border2); color: var(--accent2);
+  background: transparent; cursor: pointer; transition: all 0.15s; letter-spacing: 0.05em;
+}
+.preset-btn:hover { background: rgba(0,184,212,0.1); }
+
+/* ARCHIVE */
+.archive-body { flex: 1; overflow-y: auto; padding: 8px; }
+.archive-body::-webkit-scrollbar { width: 3px; }
+.archive-body::-webkit-scrollbar-thumb { background: var(--border); }
+.archive-section { margin-bottom: 14px; }
+.archive-section-title { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: var(--text2); margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.schema-table { width: 100%; font-family: var(--mono); font-size: 10px; border-collapse: collapse; }
+.schema-table td { padding: 3px 6px; border-bottom: 1px solid rgba(255,255,255,0.03); }
+.schema-table td:first-child { color: var(--accent2); }
+.schema-table td:nth-child(2) { color: var(--warn); }
+.schema-table td:last-child { color: var(--text2); font-size: 9px; }
+.partition-bar { height: 6px; background: var(--bg3); border-radius: 3px; margin-bottom: 8px; overflow: hidden; }
+.partition-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); border-radius: 3px; transition: width 0.5s; }
+.archive-stat-row { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text1); margin-bottom: 4px; }
+.archive-stat-row span { color: var(--text0); }
+.index-list { font-family: var(--mono); font-size: 10px; }
+.idx { padding: 3px 0; display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--border); }
+.idx-name { color: var(--accent3); }
+.idx-type { font-size: 9px; padding: 1px 5px; border-radius: 2px; background: rgba(124,92,252,0.12); color: var(--accent3); }
+.idx-col { color: var(--text1); font-size: 9px; }
+.pipeline-steps { display: flex; flex-direction: column; gap: 4px; }
+.pipeline-step {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 8px; border-radius: 3px;
+  border: 1px solid var(--border); background: var(--bg2);
+  font-family: var(--mono); font-size: 10px;
+}
+.step-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.step-dot.green { background: var(--ok); box-shadow: 0 0 5px var(--ok); }
+.step-dot.blue { background: var(--accent2); }
+.step-dot.purple { background: var(--accent3); }
+.step-dot.amber { background: var(--warn); }
+.step-label { color: var(--text1); }
+.step-count { margin-left: auto; color: var(--text2); font-size: 9px; }
+.throughput-bar { height: 3px; background: var(--bg3); border-radius: 2px; margin-top: 3px; overflow: hidden; }
+.throughput-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.3s; }
+
+/* PLSQL MODAL */
+.modal-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.8);
+  z-index: 200; display: none; align-items: center; justify-content: center;
+}
+.modal-overlay.open { display: flex; }
+.modal {
+  background: var(--bg1); border: 1px solid var(--border2);
+  border-radius: 6px; width: 700px; max-width: 95vw; max-height: 80vh;
+  display: flex; flex-direction: column;
+}
+.modal-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+}
+.modal-title { font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: 0.08em; }
+.modal-close { background: none; border: none; color: var(--text2); cursor: pointer; font-size: 18px; line-height: 1; }
+.modal-body { flex: 1; overflow-y: auto; padding: 14px 16px; }
+.modal-body::-webkit-scrollbar { width: 4px; }
+.modal-body::-webkit-scrollbar-thumb { background: var(--border); }
+.code-block {
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: 4px; padding: 12px 14px; font-family: var(--mono);
+  font-size: 10.5px; line-height: 1.7; color: #a0e8c8;
+  white-space: pre; overflow-x: auto; margin-bottom: 12px;
+}
+.code-block .kw { color: #7dd3fc; }
+.code-block .fn { color: #c084fc; }
+.code-block .str { color: #86efac; }
+.code-block .cmt { color: #4a7a99; font-style: italic; }
+.code-block .num { color: #fbbf24; }
+.section-hdr { font-family: var(--mono); font-size: 10px; color: var(--accent2); letter-spacing: 0.1em; margin: 14px 0 6px; }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="header">
+  <div class="header-left">
+    <div class="logo">GROUND·STATION <span>DVB-S2 TELEMETRY INGESTION SYSTEM v2.4</span></div>
+    <div class="header-pills">
+      <span class="pill pill-live">● LIVE</span>
+      <span class="pill pill-db">POSTGRESQL</span>
+      <span class="pill pill-alert">PLSQL ALERTS</span>
+    </div>
+  </div>
+  <div class="header-stats">
+    <div class="hstat"><span class="hstat-val ok" id="h-ingested">0</span><span>INGESTED</span></div>
+    <div class="hstat"><span class="hstat-val" id="h-rate">0/s</span><span>THROUGHPUT</span></div>
+    <div class="hstat"><span class="hstat-val warn" id="h-anomalies">0</span><span>ANOMALIES</span></div>
+    <div class="hstat"><span class="hstat-val ok" id="h-dbsize">0 KB</span><span>DB SIZE</span></div>
+    <div class="hstat">
+      <button class="btn btn-export" style="padding:4px 12px; font-size:10px;" onclick="showPlSQL()">VIEW PL/SQL</button>
+    </div>
+  </div>
+</div>
+
+<!-- MAIN LAYOUT -->
+<div class="layout">
+
+  <!-- GLOBE -->
+  <div class="panel panel-globe">
+    <div class="panel-title">ORBIT TRACKER — SAT-IND-01 LEO <span class="badge">PASS ACTIVE</span></div>
+    <canvas id="globe-canvas"></canvas>
+  </div>
+
+  <!-- METRICS -->
+  <div class="panel panel-metrics">
+    <div class="panel-title">REAL-TIME TELEMETRY METRICS <span class="badge" id="last-sub">—</span></div>
+    <div class="metrics-grid">
+      <div class="metric-cell" id="mc-batt">
+        <div class="metric-label">BATTERY VOLTAGE</div>
+        <div class="metric-val ok" id="mv-batt">—</div>
+        <div class="metric-sub">Nominal: 26–29.5V</div>
+        <canvas class="sparkline" id="sp-batt"></canvas>
+      </div>
+      <div class="metric-cell" id="mc-solar">
+        <div class="metric-label">SOLAR CURRENT</div>
+        <div class="metric-val ok" id="mv-solar">—</div>
+        <div class="metric-sub">Max: 8.0 A</div>
+        <canvas class="sparkline" id="sp-solar"></canvas>
+      </div>
+      <div class="metric-cell" id="mc-btemp">
+        <div class="metric-label">BATTERY TEMP</div>
+        <div class="metric-val ok" id="mv-btemp">—</div>
+        <div class="metric-sub">Range: -5 to 45°C</div>
+        <canvas class="sparkline" id="sp-btemp"></canvas>
+      </div>
+      <div class="metric-cell" id="mc-bustemp">
+        <div class="metric-label">BUS TEMP</div>
+        <div class="metric-val ok" id="mv-bustemp">—</div>
+        <div class="metric-sub">Range: -10 to 60°C</div>
+        <canvas class="sparkline" id="sp-bustemp"></canvas>
+      </div>
+      <div class="metric-cell" id="mc-snr">
+        <div class="metric-label">DOWNLINK SNR</div>
+        <div class="metric-val ok" id="mv-snr">—</div>
+        <div class="metric-sub">Target: &gt;15 dB</div>
+        <canvas class="sparkline" id="sp-snr"></canvas>
+      </div>
+      <div class="metric-cell" id="mc-loss">
+        <div class="metric-label">PACKET LOSS</div>
+        <div class="metric-val ok" id="mv-loss">—</div>
+        <div class="metric-sub">Threshold: &lt;0.02</div>
+        <canvas class="sparkline" id="sp-loss"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ALERTS -->
+  <div class="panel panel-alerts">
+    <div class="panel-title">ALERT ENGINE — PL/SQL TRIGGERS <span class="badge" id="alert-count">0</span></div>
+    <div class="alerts-list" id="alerts-list">
+      <div class="no-results" style="font-size:10px;padding:12px;">Monitoring... no alerts yet</div>
+    </div>
+  </div>
+
+  <!-- STREAM -->
+  <div class="panel panel-stream">
+    <div class="panel-title">RAW PACKET STREAM <span class="badge" id="pkt-count">PKT #0</span></div>
+    <div class="stream-body" id="stream-body"></div>
+  </div>
+
+  <!-- QUERY CONSOLE -->
+  <div class="panel panel-query">
+    <div class="panel-title">SQL QUERY CONSOLE — IN-MEMORY DB <span class="badge">alasql</span></div>
+    <div class="query-body">
+      <div class="query-tabs">
+        <div class="qtab active" onclick="setTab('sql',this)">SQL EDITOR</div>
+        <div class="qtab" onclick="setTab('live',this)">LIVE VIEW</div>
+        <div class="qtab" onclick="setTab('stats',this)">STATS</div>
+      </div>
+      <div id="tab-sql" class="tab-content" style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
+        <div class="sql-presets">
+          <button class="preset-btn" onclick="setQuery('SELECT * FROM telemetry ORDER BY sequence_number DESC LIMIT 20')">LAST 20</button>
+          <button class="preset-btn" onclick="setQuery(`SELECT subsystem, COUNT(*) as packets, ROUND(AVG(battery_voltage),3) as avg_batt FROM telemetry GROUP BY subsystem`)">BY SUBSYSTEM</button>
+          <button class="preset-btn" onclick="setQuery(`SELECT * FROM telemetry WHERE is_anomaly = 1 ORDER BY sequence_number DESC LIMIT 10`)">ANOMALIES</button>
+          <button class="preset-btn" onclick="setQuery(`SELECT subsystem, MIN(bus_temp) as min_temp, MAX(bus_temp) as max_temp, AVG(bus_temp) as avg_temp FROM telemetry WHERE bus_temp IS NOT NULL GROUP BY subsystem`)">TEMP STATS</button>
+          <button class="preset-btn" onclick="setQuery(`SELECT * FROM telemetry WHERE packet_loss_rate > 0.01 ORDER BY packet_loss_rate DESC`)">HIGH LOSS</button>
+          <button class="preset-btn" onclick="setQuery(`SELECT * FROM alerts ORDER BY triggered_at DESC LIMIT 20`)">ALERT LOG</button>
+        </div>
+        <div class="query-editor-wrap">
+          <textarea id="sql-editor">SELECT * FROM telemetry ORDER BY sequence_number DESC LIMIT 20</textarea>
+          <div class="query-run-row">
+            <button class="btn btn-run" onclick="runQuery()">▶ EXECUTE</button>
+            <button class="btn btn-clear" onclick="clearResults()">CLEAR</button>
+            <button class="btn btn-export" onclick="exportCSV()">↓ CSV</button>
+            <span class="query-time" id="q-time"></span>
+          </div>
+        </div>
+        <div class="query-results" id="query-results">
+          <div class="no-results">Run a query to see results</div>
+        </div>
+      </div>
+      <div id="tab-live" class="tab-content" style="display:none;flex:1;overflow:auto;">
+        <div id="live-table-wrap" style="overflow:auto;height:100%;"></div>
+      </div>
+      <div id="tab-stats" class="tab-content" style="display:none;flex:1;overflow:auto;padding:12px;">
+        <div id="stats-content"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ARCHIVE / SCHEMA -->
+  <div class="panel panel-archive">
+    <div class="panel-title">DB SCHEMA & INGESTION PIPELINE</div>
+    <div class="archive-body">
+      <!-- Pipeline -->
+      <div class="archive-section">
+        <div class="archive-section-title">INGESTION PIPELINE STATUS</div>
+        <div class="pipeline-steps">
+          <div class="pipeline-step">
+            <div class="step-dot green"></div>
+            <span class="step-label">DVB-S2 DEMODULATOR</span>
+            <span class="step-count" id="pp-demod">0 pkts</span>
+          </div>
+          <div class="pipeline-step">
+            <div class="step-dot blue"></div>
+            <span class="step-label">JSON VALIDATOR</span>
+            <span class="step-count" id="pp-valid">100%</span>
+          </div>
+          <div class="pipeline-step">
+            <div class="step-dot blue"></div>
+            <span class="step-label">CRC CHECKER</span>
+            <span class="step-count" id="pp-crc">OK</span>
+          </div>
+          <div class="pipeline-step">
+            <div class="step-dot purple"></div>
+            <span class="step-label">SUBSYSTEM ROUTER</span>
+            <span class="step-count" id="pp-route">5 streams</span>
+          </div>
+          <div class="pipeline-step">
+            <div class="step-dot amber"></div>
+            <span class="step-label">ALERT EVALUATOR</span>
+            <span class="step-count" id="pp-alert">0 fired</span>
+          </div>
+          <div class="pipeline-step">
+            <div class="step-dot green"></div>
+            <span class="step-label">DB INSERT (BATCH)</span>
+            <span class="step-count" id="pp-insert">0 rows</span>
+          </div>
+        </div>
+        <div class="throughput-bar" style="margin-top:8px;">
+          <div class="throughput-fill" id="throughput-fill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <!-- Schema -->
+      <div class="archive-section">
+        <div class="archive-section-title">TABLE: telemetry</div>
+        <table class="schema-table">
+          <tr><td>packet_id</td><td>UUID</td><td>PK</td></tr>
+          <tr><td>sequence_number</td><td>BIGINT</td><td>NOT NULL IDX</td></tr>
+          <tr><td>timestamp_utc</td><td>TIMESTAMPTZ</td><td>PARTITION KEY</td></tr>
+          <tr><td>satellite_id</td><td>VARCHAR(20)</td><td>IDX</td></tr>
+          <tr><td>subsystem</td><td>VARCHAR(10)</td><td>IDX</td></tr>
+          <tr><td>battery_voltage</td><td>NUMERIC(6,3)</td><td>NULL</td></tr>
+          <tr><td>solar_panel_current</td><td>NUMERIC(6,3)</td><td>NULL</td></tr>
+          <tr><td>battery_temp</td><td>NUMERIC(6,2)</td><td>NULL</td></tr>
+          <tr><td>bus_temp</td><td>NUMERIC(6,2)</td><td>NULL</td></tr>
+          <tr><td>payload_temp</td><td>NUMERIC(6,2)</td><td>NULL</td></tr>
+          <tr><td>gyro_x</td><td>NUMERIC(7,4)</td><td>NULL</td></tr>
+          <tr><td>gyro_y</td><td>NUMERIC(7,4)</td><td>NULL</td></tr>
+          <tr><td>gyro_z</td><td>NUMERIC(7,4)</td><td>NULL</td></tr>
+          <tr><td>attitude_mode</td><td>VARCHAR(10)</td><td>NULL</td></tr>
+          <tr><td>camera_status</td><td>VARCHAR(3)</td><td>NULL</td></tr>
+          <tr><td>data_rate_mbps</td><td>NUMERIC(7,3)</td><td>NULL</td></tr>
+          <tr><td>uplink_snr</td><td>NUMERIC(6,2)</td><td>NULL</td></tr>
+          <tr><td>downlink_snr</td><td>NUMERIC(6,2)</td><td>NULL</td></tr>
+          <tr><td>packet_loss_rate</td><td>NUMERIC(8,5)</td><td>NULL</td></tr>
+          <tr><td>crc_status</td><td>VARCHAR(3)</td><td>NOT NULL</td></tr>
+          <tr><td>is_anomaly</td><td>SMALLINT</td><td>DEFAULT 0</td></tr>
+          <tr><td>ingested_at</td><td>TIMESTAMPTZ</td><td>DEFAULT NOW()</td></tr>
+        </table>
+      </div>
+
+      <!-- Indexes -->
+      <div class="archive-section">
+        <div class="archive-section-title">INDEXES & PARTITIONING</div>
+        <div class="index-list">
+          <div class="idx"><span class="idx-name">pk_telemetry</span><span class="idx-type">PRIMARY</span><span class="idx-col">packet_id</span></div>
+          <div class="idx"><span class="idx-name">idx_sat_time</span><span class="idx-type">BTREE</span><span class="idx-col">satellite_id, timestamp_utc</span></div>
+          <div class="idx"><span class="idx-name">idx_subsystem</span><span class="idx-type">BTREE</span><span class="idx-col">subsystem, timestamp_utc</span></div>
+          <div class="idx"><span class="idx-name">idx_anomaly</span><span class="idx-type">PARTIAL</span><span class="idx-col">is_anomaly=1</span></div>
+          <div class="idx"><span class="idx-name">idx_seqnum</span><span class="idx-type">BTREE</span><span class="idx-col">sequence_number</span></div>
+          <div class="idx"><span class="idx-name">idx_ingested</span><span class="idx-type">BRIN</span><span class="idx-col">ingested_at</span></div>
+        </div>
+      </div>
+
+      <!-- DB Stats -->
+      <div class="archive-section">
+        <div class="archive-section-title">STORAGE STATS</div>
+        <div class="partition-bar"><div class="partition-fill" id="part-fill" style="width:1%"></div></div>
+        <div class="archive-stat-row">Total rows <span id="db-rows">0</span></div>
+        <div class="archive-stat-row">Est. size <span id="db-size2">0 KB</span></div>
+        <div class="archive-stat-row">Anomaly rows <span id="db-anom">0</span></div>
+        <div class="archive-stat-row">Alerts fired <span id="db-alerts">0</span></div>
+        <div class="archive-stat-row">Partitions <span style="color:var(--ok)">HOURLY</span></div>
+        <div class="archive-stat-row">Archival <span style="color:var(--accent2)">S3 → GLACIER</span></div>
+        <div class="archive-stat-row">Retention <span style="color:var(--text0)">90 days hot / ∞ cold</span></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- PL/SQL MODAL -->
+<div class="modal-overlay" id="plsql-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">PL/SQL — SCHEMA, TRIGGERS & ALERT PROCEDURES</span>
+      <button class="modal-close" onclick="closePlSQL()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="section-hdr">-- TABLE DEFINITIONS (TIMESCALEDB HYPERTABLE)</div>
+<pre class="code-block"><span class="kw">CREATE TABLE</span> telemetry (
+  packet_id         UUID           <span class="kw">PRIMARY KEY</span>,
+  sequence_number   BIGINT         <span class="kw">NOT NULL</span>,
+  timestamp_utc     TIMESTAMPTZ    <span class="kw">NOT NULL</span>,
+  satellite_id      VARCHAR(<span class="num">20</span>)   <span class="kw">NOT NULL</span>,
+  subsystem         VARCHAR(<span class="num">10</span>)   <span class="kw">NOT NULL</span>,
+  battery_voltage   NUMERIC(<span class="num">6</span>,<span class="num">3</span>),
+  solar_panel_current NUMERIC(<span class="num">6</span>,<span class="num">3</span>),
+  battery_temp      NUMERIC(<span class="num">6</span>,<span class="num">2</span>),
+  bus_temp          NUMERIC(<span class="num">6</span>,<span class="num">2</span>),
+  payload_temp      NUMERIC(<span class="num">6</span>,<span class="num">2</span>),
+  gyro_x            NUMERIC(<span class="num">7</span>,<span class="num">4</span>),
+  gyro_y            NUMERIC(<span class="num">7</span>,<span class="num">4</span>),
+  gyro_z            NUMERIC(<span class="num">7</span>,<span class="num">4</span>),
+  attitude_mode     VARCHAR(<span class="num">10</span>),
+  camera_status     VARCHAR(<span class="num">3</span>),
+  data_rate_mbps    NUMERIC(<span class="num">7</span>,<span class="num">3</span>),
+  uplink_snr        NUMERIC(<span class="num">6</span>,<span class="num">2</span>),
+  downlink_snr      NUMERIC(<span class="num">6</span>,<span class="num">2</span>),
+  packet_loss_rate  NUMERIC(<span class="num">8</span>,<span class="num">5</span>),
+  crc_status        VARCHAR(<span class="num">3</span>)    <span class="kw">NOT NULL DEFAULT</span> <span class="str">'OK'</span>,
+  is_anomaly        SMALLINT       <span class="kw">DEFAULT</span> <span class="num">0</span>,
+  ingested_at       TIMESTAMPTZ    <span class="kw">DEFAULT NOW</span>()
+);
+
+<span class="cmt">-- Convert to hypertable (TimescaleDB) — partitions hourly</span>
+<span class="kw">SELECT</span> <span class="fn">create_hypertable</span>(<span class="str">'telemetry'</span>, <span class="str">'timestamp_utc'</span>,
+  chunk_time_interval => INTERVAL <span class="str">'1 hour'</span>);
+
+<span class="cmt">-- Alerts log table</span>
+<span class="kw">CREATE TABLE</span> alerts (
+  alert_id     BIGSERIAL      <span class="kw">PRIMARY KEY</span>,
+  packet_id    UUID           <span class="kw">REFERENCES</span> telemetry(packet_id),
+  satellite_id VARCHAR(<span class="num">20</span>),
+  alert_type   VARCHAR(<span class="num">30</span>),
+  severity     VARCHAR(<span class="num">8</span>),
+  message      TEXT,
+  field_name   VARCHAR(<span class="num">30</span>),
+  field_value  NUMERIC,
+  triggered_at TIMESTAMPTZ    <span class="kw">DEFAULT NOW</span>()
+);
+
+<span class="cmt">-- Archival cold store log</span>
+<span class="kw">CREATE TABLE</span> archive_log (
+  id           BIGSERIAL      <span class="kw">PRIMARY KEY</span>,
+  partition_ts TIMESTAMPTZ,
+  row_count    BIGINT,
+  s3_path      TEXT,
+  archived_at  TIMESTAMPTZ    <span class="kw">DEFAULT NOW</span>()
+);</pre>
+
+      <div class="section-hdr">-- INDEXES</div>
+<pre class="code-block"><span class="kw">CREATE INDEX</span> idx_sat_time    <span class="kw">ON</span> telemetry (satellite_id, timestamp_utc <span class="kw">DESC</span>);
+<span class="kw">CREATE INDEX</span> idx_subsystem   <span class="kw">ON</span> telemetry (subsystem, timestamp_utc <span class="kw">DESC</span>);
+<span class="kw">CREATE INDEX</span> idx_seqnum      <span class="kw">ON</span> telemetry (sequence_number);
+<span class="kw">CREATE INDEX</span> idx_anomaly     <span class="kw">ON</span> telemetry (is_anomaly) <span class="kw">WHERE</span> is_anomaly = <span class="num">1</span>;
+<span class="kw">CREATE INDEX</span> brin_ingested   <span class="kw">ON</span> telemetry <span class="kw">USING</span> BRIN (ingested_at);</pre>
+
+      <div class="section-hdr">-- ALERT TRIGGER FUNCTION</div>
+<pre class="code-block"><span class="kw">CREATE OR REPLACE FUNCTION</span> <span class="fn">fn_check_telemetry_alerts</span>()
+<span class="kw">RETURNS TRIGGER AS</span> $$
+<span class="kw">DECLARE</span>
+  v_severity  VARCHAR(<span class="num">8</span>);
+  v_msg       TEXT;
+<span class="kw">BEGIN</span>
+
+  <span class="cmt">-- POWER: Low battery voltage</span>
+  <span class="kw">IF</span> NEW.battery_voltage IS NOT NULL
+     <span class="kw">AND</span> NEW.battery_voltage < <span class="num">25.5</span> <span class="kw">THEN</span>
+    v_severity := <span class="kw">CASE WHEN</span> NEW.battery_voltage < <span class="num">24.0</span>
+                  <span class="kw">THEN</span> <span class="str">'CRITICAL'</span> <span class="kw">ELSE</span> <span class="str">'WARNING'</span> <span class="kw">END</span>;
+    v_msg := <span class="fn">FORMAT</span>(<span class="str">'Battery voltage %.3fV below threshold'</span>,
+                    NEW.battery_voltage);
+    <span class="kw">INSERT INTO</span> alerts(packet_id,satellite_id,alert_type,
+                       severity,message,field_name,field_value)
+    <span class="kw">VALUES</span>(NEW.packet_id, NEW.satellite_id,
+           <span class="str">'LOW_BATTERY'</span>, v_severity, v_msg,
+           <span class="str">'battery_voltage'</span>, NEW.battery_voltage);
+    NEW.is_anomaly := <span class="num">1</span>;
+  <span class="kw">END IF</span>;
+
+  <span class="cmt">-- THERMAL: Bus over-temperature</span>
+  <span class="kw">IF</span> NEW.bus_temp IS NOT NULL
+     <span class="kw">AND</span> NEW.bus_temp > <span class="num">65</span> <span class="kw">THEN</span>
+    v_severity := <span class="kw">CASE WHEN</span> NEW.bus_temp > <span class="num">72</span>
+                  <span class="kw">THEN</span> <span class="str">'CRITICAL'</span> <span class="kw">ELSE</span> <span class="str">'WARNING'</span> <span class="kw">END</span>;
+    <span class="kw">INSERT INTO</span> alerts(packet_id,satellite_id,alert_type,
+                       severity,message,field_name,field_value)
+    <span class="kw">VALUES</span>(NEW.packet_id, NEW.satellite_id,
+           <span class="str">'OVER_TEMP'</span>, v_severity,
+           <span class="fn">FORMAT</span>(<span class="str">'Bus temp %.1f°C exceeds 65°C limit'</span>, NEW.bus_temp),
+           <span class="str">'bus_temp'</span>, NEW.bus_temp);
+    NEW.is_anomaly := <span class="num">1</span>;
+  <span class="kw">END IF</span>;
+
+  <span class="cmt">-- COMMS: High packet loss</span>
+  <span class="kw">IF</span> NEW.packet_loss_rate IS NOT NULL
+     <span class="kw">AND</span> NEW.packet_loss_rate > <span class="num">0.05</span> <span class="kw">THEN</span>
+    <span class="kw">INSERT INTO</span> alerts(packet_id,satellite_id,alert_type,
+                       severity,message,field_name,field_value)
+    <span class="kw">VALUES</span>(NEW.packet_id, NEW.satellite_id,
+           <span class="str">'HIGH_PKT_LOSS'</span>, <span class="str">'WARNING'</span>,
+           <span class="fn">FORMAT</span>(<span class="str">'Packet loss %.4f exceeds 5%% threshold'</span>,
+                   NEW.packet_loss_rate),
+           <span class="str">'packet_loss_rate'</span>, NEW.packet_loss_rate);
+    NEW.is_anomaly := <span class="num">1</span>;
+  <span class="kw">END IF</span>;
+
+  <span class="cmt">-- ADCS: Gyro spike detection</span>
+  <span class="kw">IF</span> NEW.gyro_x IS NOT NULL
+     <span class="kw">AND</span> (<span class="fn">ABS</span>(NEW.gyro_x) > <span class="num">0.45</span>
+       <span class="kw">OR</span> <span class="fn">ABS</span>(NEW.gyro_y) > <span class="num">0.45</span>
+       <span class="kw">OR</span> <span class="fn">ABS</span>(NEW.gyro_z) > <span class="num">0.45</span>) <span class="kw">THEN</span>
+    <span class="kw">INSERT INTO</span> alerts(packet_id,satellite_id,alert_type,
+                       severity,message,field_name,field_value)
+    <span class="kw">VALUES</span>(NEW.packet_id, NEW.satellite_id,
+           <span class="str">'GYRO_SPIKE'</span>, <span class="str">'WARNING'</span>,
+           <span class="fn">FORMAT</span>(<span class="str">'Gyro near saturation x=%.3f y=%.3f z=%.3f'</span>,
+                   NEW.gyro_x, NEW.gyro_y, NEW.gyro_z),
+           <span class="str">'gyro_x'</span>, NEW.gyro_x);
+    NEW.is_anomaly := <span class="num">1</span>;
+  <span class="kw">END IF</span>;
+
+  <span class="kw">RETURN NEW</span>;
+<span class="kw">END</span>;
+$$ <span class="kw">LANGUAGE</span> plpgsql;
+
+<span class="cmt">-- Attach trigger BEFORE INSERT for anomaly flagging inline</span>
+<span class="kw">CREATE TRIGGER</span> trg_telemetry_alerts
+  <span class="kw">BEFORE INSERT ON</span> telemetry
+  <span class="kw">FOR EACH ROW EXECUTE FUNCTION</span> <span class="fn">fn_check_telemetry_alerts</span>();</pre>
+
+      <div class="section-hdr">-- MATERIALIZED VIEW: 1-MINUTE ROLLUP</div>
+<pre class="code-block"><span class="kw">CREATE MATERIALIZED VIEW</span> telemetry_1min <span class="kw">WITH</span> (timescaledb.continuous) <span class="kw">AS</span>
+<span class="kw">SELECT</span>
+  <span class="fn">time_bucket</span>(<span class="str">'1 minute'</span>, timestamp_utc) <span class="kw">AS</span> bucket,
+  satellite_id, subsystem,
+  <span class="fn">COUNT</span>(*)                                   <span class="kw">AS</span> packet_count,
+  <span class="fn">AVG</span>(battery_voltage)                       <span class="kw">AS</span> avg_batt_v,
+  <span class="fn">MAX</span>(battery_voltage)                       <span class="kw">AS</span> max_batt_v,
+  <span class="fn">MIN</span>(battery_voltage)                       <span class="kw">AS</span> min_batt_v,
+  <span class="fn">AVG</span>(bus_temp)                              <span class="kw">AS</span> avg_bus_temp,
+  <span class="fn">MAX</span>(bus_temp)                              <span class="kw">AS</span> max_bus_temp,
+  <span class="fn">AVG</span>(downlink_snr)                          <span class="kw">AS</span> avg_snr,
+  <span class="fn">SUM</span>(is_anomaly)                            <span class="kw">AS</span> anomaly_count
+<span class="kw">FROM</span> telemetry
+<span class="kw">GROUP BY</span> bucket, satellite_id, subsystem;
+
+<span class="cmt">-- Auto-refresh every 30 seconds</span>
+<span class="kw">SELECT</span> <span class="fn">add_continuous_aggregate_policy</span>(
+  <span class="str">'telemetry_1min'</span>,
+  start_offset  => INTERVAL <span class="str">'10 minutes'</span>,
+  end_offset    => INTERVAL <span class="str">'30 seconds'</span>,
+  schedule_interval => INTERVAL <span class="str">'30 seconds'</span>
+);</pre>
+
+      <div class="section-hdr">-- ARCHIVAL PROCEDURE (S3 VIA pg_s3)</div>
+<pre class="code-block"><span class="kw">CREATE OR REPLACE PROCEDURE</span> <span class="fn">sp_archive_old_partitions</span>(
+  p_age_hours INT <span class="kw">DEFAULT</span> <span class="num">24</span>
+)
+<span class="kw">LANGUAGE</span> plpgsql <span class="kw">AS</span> $$
+<span class="kw">DECLARE</span>
+  v_cutoff   TIMESTAMPTZ := <span class="fn">NOW</span>() - (p_age_hours || <span class="str">' hours'</span>)::INTERVAL;
+  v_chunk    RECORD;
+  v_path     TEXT;
+  v_rows     BIGINT;
+<span class="kw">BEGIN</span>
+  <span class="kw">FOR</span> v_chunk <span class="kw">IN</span>
+    <span class="kw">SELECT</span> chunk_schema, chunk_name, range_end
+    <span class="kw">FROM</span> <span class="fn">timescaledb_information.chunks</span>
+    <span class="kw">WHERE</span> hypertable_name = <span class="str">'telemetry'</span>
+      <span class="kw">AND</span> range_end < v_cutoff
+  <span class="kw">LOOP</span>
+    <span class="kw">SELECT COUNT</span>(*) <span class="kw">INTO</span> v_rows
+    <span class="kw">FROM</span> telemetry
+    <span class="kw">WHERE</span> timestamp_utc >= v_chunk.range_end - INTERVAL <span class="str">'1 hour'</span>
+      <span class="kw">AND</span> timestamp_utc <  v_chunk.range_end;
+
+    v_path := <span class="fn">FORMAT</span>(
+      <span class="str">'s3://sat-telemetry-archive/SAT-IND-01/%s/%s.parquet'</span>,
+      <span class="fn">TO_CHAR</span>(v_chunk.range_end, <span class="str">'YYYY/MM/DD/HH24'</span>),
+      v_chunk.chunk_name
+    );
+
+    <span class="cmt">-- Export chunk to Parquet on S3</span>
+    <span class="kw">PERFORM</span> <span class="fn">aws_s3.query_export_to_s3</span>(
+      <span class="fn">FORMAT</span>(<span class="str">'SELECT * FROM %I.%I'</span>,
+             v_chunk.chunk_schema, v_chunk.chunk_name),
+      <span class="fn">aws_commons.create_s3_uri</span>(
+        <span class="str">'sat-telemetry-archive'</span>, v_path, <span class="str">'ap-south-1'</span>)
+    );
+
+    <span class="kw">INSERT INTO</span> archive_log(partition_ts, row_count, s3_path)
+    <span class="kw">VALUES</span>(v_chunk.range_end, v_rows, v_path);
+
+    <span class="cmt">-- Drop the now-archived chunk</span>
+    <span class="kw">PERFORM</span> <span class="fn">drop_chunks</span>(<span class="str">'telemetry'</span>, older_than => v_chunk.range_end);
+
+    <span class="fn">RAISE NOTICE</span> <span class="str">'Archived % rows → %'</span>, v_rows, v_path;
+  <span class="kw">END LOOP</span>;
+<span class="kw">END</span>;
+$$;</pre>
+
+      <div class="section-hdr">-- INGESTION BATCH PROCEDURE (called every 100ms by pipeline)</div>
+<pre class="code-block"><span class="kw">CREATE OR REPLACE PROCEDURE</span> <span class="fn">sp_ingest_batch</span>(
+  p_packets JSONB
+)
+<span class="kw">LANGUAGE</span> plpgsql <span class="kw">AS</span> $$
+<span class="kw">BEGIN</span>
+  <span class="kw">INSERT INTO</span> telemetry (
+    packet_id, sequence_number, timestamp_utc,
+    satellite_id, subsystem, battery_voltage,
+    solar_panel_current, battery_temp, bus_temp,
+    payload_temp, gyro_x, gyro_y, gyro_z,
+    attitude_mode, camera_status, data_rate_mbps,
+    uplink_snr, downlink_snr, packet_loss_rate, crc_status
+  )
+  <span class="kw">SELECT</span>
+    (e->>><span class="str">'packet_id'</span>)::UUID,
+    (e->>><span class="str">'sequence_number'</span>)::BIGINT,
+    (e->>><span class="str">'timestamp_utc'</span>)::TIMESTAMPTZ,
+    e->>><span class="str">'satellite_id'</span>,
+    e->>><span class="str">'subsystem'</span>,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'battery_voltage'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'solar_panel_current'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'battery_temp'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'bus_temp'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'payload_temp'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'gyro_x'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'gyro_y'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'gyro_z'</span>)::NUMERIC,
+    e-><span class="str">'telemetry'</span>->><span class="str">'attitude_mode'</span>,
+    e-><span class="str">'telemetry'</span>->><span class="str">'camera_status'</span>,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'data_rate_mbps'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'uplink_snr'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'downlink_snr'</span>)::NUMERIC,
+    (e-><span class="str">'telemetry'</span>->><span class="str">'packet_loss_rate'</span>)::NUMERIC,
+    <span class="fn">COALESCE</span>(e->>><span class="str">'crc_status'</span>, <span class="str">'OK'</span>)
+  <span class="kw">FROM</span> <span class="fn">jsonb_array_elements</span>(p_packets) <span class="kw">AS</span> e
+  <span class="kw">ON CONFLICT</span> (packet_id) <span class="kw">DO NOTHING</span>;
+<span class="kw">END</span>;
+$$;</pre>
+
+      <div class="section-hdr">-- EXAMPLE QUERIES</div>
+<pre class="code-block"><span class="cmt">-- Rolling 5-minute SNR trend</span>
+<span class="kw">SELECT</span> <span class="fn">time_bucket</span>(<span class="str">'30 seconds'</span>, timestamp_utc) <span class="kw">AS</span> t,
+       <span class="fn">AVG</span>(downlink_snr) <span class="kw">AS</span> avg_snr,
+       <span class="fn">MIN</span>(downlink_snr) <span class="kw">AS</span> min_snr
+<span class="kw">FROM</span>   telemetry
+<span class="kw">WHERE</span>  satellite_id = <span class="str">'SAT-IND-01'</span>
+  <span class="kw">AND</span>  timestamp_utc >= <span class="fn">NOW</span>() - INTERVAL <span class="str">'5 minutes'</span>
+  <span class="kw">AND</span>  subsystem = <span class="str">'COMMS'</span>
+<span class="kw">GROUP BY</span> t <span class="kw">ORDER BY</span> t <span class="kw">DESC</span>;
+
+<span class="cmt">-- Anomaly rate per hour</span>
+<span class="kw">SELECT</span> <span class="fn">DATE_TRUNC</span>(<span class="str">'hour'</span>, timestamp_utc) <span class="kw">AS</span> hour,
+       <span class="fn">COUNT</span>(*) <span class="kw">FILTER</span> (<span class="kw">WHERE</span> is_anomaly=<span class="num">1</span>) <span class="kw">AS</span> anomalies,
+       <span class="fn">COUNT</span>(*) <span class="kw">AS</span> total,
+       <span class="fn">ROUND</span>(<span class="fn">100.0</span>*<span class="fn">COUNT</span>(*) <span class="kw">FILTER</span>(<span class="kw">WHERE</span> is_anomaly=<span class="num">1</span>)/<span class="fn">COUNT</span>(*),<span class="num">2</span>)
+         <span class="kw">AS</span> anomaly_pct
+<span class="kw">FROM</span>   telemetry
+<span class="kw">GROUP BY</span> hour <span class="kw">ORDER BY</span> hour <span class="kw">DESC</span>;</pre>
+
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/alasql/4.2.1/alasql.min.js"></script>
+<script>
+/* ============================================================
+   IN-MEMORY DATABASE SETUP
+   ============================================================ */
+alasql(`CREATE TABLE telemetry (
+  packet_id STRING,
+  sequence_number INT,
+  timestamp_utc STRING,
+  satellite_id STRING,
+  subsystem STRING,
+  battery_voltage FLOAT,
+  solar_panel_current FLOAT,
+  battery_temp FLOAT,
+  bus_temp FLOAT,
+  payload_temp FLOAT,
+  gyro_x FLOAT,
+  gyro_y FLOAT,
+  gyro_z FLOAT,
+  attitude_mode STRING,
+  camera_status STRING,
+  data_rate_mbps FLOAT,
+  uplink_snr FLOAT,
+  downlink_snr FLOAT,
+  packet_loss_rate FLOAT,
+  crc_status STRING,
+  is_anomaly INT
+)`);
+
+alasql(`CREATE TABLE alerts (
+  alert_id INT,
+  packet_id STRING,
+  satellite_id STRING,
+  alert_type STRING,
+  severity STRING,
+  message STRING,
+  field_name STRING,
+  field_value FLOAT,
+  triggered_at STRING
+)`);
+
+/* ============================================================
+   SATELLITE SIMULATION STATE
+   ============================================================ */
+let seq = 0, alertIdSeq = 0, anomalyCount = 0, totalIngested = 0;
+let lastVals = {
+  battery_voltage: 27.8, solar_panel_current: 4.2, battery_temp: 18.0,
+  bus_temp: 28.0, payload_temp: 35.0,
+  gyro_x: 0.02, gyro_y: -0.01, gyro_z: 0.03,
+  data_rate_mbps: 85.0, uplink_snr: 18.5, downlink_snr: 17.2,
+  packet_loss_rate: 0.003
+};
+let subIdx = 0;
+const SUBSYSTEMS = ['POWER','THERMAL','ADCS','PAYLOAD','COMMS'];
+
+const sparkData = {
+  batt: [], solar: [], btemp: [], bustemp: [], snr: [], loss: []
+};
+
+function clamp(v,lo,hi){return Math.min(hi,Math.max(lo,v));}
+function jitter(v,mag){return v+(Math.random()-0.5)*2*mag;}
+function nudge(key,mag,lo,hi){
+  lastVals[key]=clamp(jitter(lastVals[key],mag),lo,hi);
+  return +lastVals[key].toFixed(4);
+}
+function uuid(){
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
+    const r=Math.random()*16|0;
+    return(c==='x'?r:(r&0x3|0x8)).toString(16);
+  });
+}
+
+function makePacket() {
+  seq++;
+  totalIngested++;
+  const sub = SUBSYSTEMS[subIdx % SUBSYSTEMS.length];
+  subIdx++;
+  const isAnomaly = (seq % 50 === 0);
+  const now = new Date().toISOString();
+  const id = uuid();
+
+  let row = {
+    packet_id: id, sequence_number: seq, timestamp_utc: now,
+    satellite_id: 'SAT-IND-01', subsystem: sub,
+    battery_voltage: null, solar_panel_current: null, battery_temp: null,
+    bus_temp: null, payload_temp: null,
+    gyro_x: null, gyro_y: null, gyro_z: null, attitude_mode: null,
+    camera_status: null, data_rate_mbps: null,
+    uplink_snr: null, downlink_snr: null, packet_loss_rate: null,
+    crc_status: 'OK', is_anomaly: 0
+  };
+
+  if (sub === 'POWER') {
+    let bv = nudge('battery_voltage', 0.08, 26.0, 29.5);
+    if (isAnomaly) { bv = 25.1 + Math.random()*0.3; lastVals.battery_voltage = bv; }
+    row.battery_voltage = +bv.toFixed(3);
+    row.solar_panel_current = nudge('solar_panel_current', 0.15, 0, 8);
+    row.battery_temp = nudge('battery_temp', 0.3, -5, 45);
+  } else if (sub === 'THERMAL') {
+    let bt = nudge('bus_temp', 0.4, -10, 60);
+    if (isAnomaly) { bt = 65.5 + Math.random()*3; lastVals.bus_temp = bt; }
+    row.bus_temp = +bt.toFixed(2);
+    row.payload_temp = nudge('payload_temp', 0.5, -5, 75);
+  } else if (sub === 'ADCS') {
+    row.gyro_x = nudge('gyro_x', 0.02, -0.5, 0.5);
+    row.gyro_y = nudge('gyro_y', 0.02, -0.5, 0.5);
+    row.gyro_z = nudge('gyro_z', 0.02, -0.5, 0.5);
+    row.attitude_mode = 'NOMINAL';
+  } else if (sub === 'PAYLOAD') {
+    row.data_rate_mbps = nudge('data_rate_mbps', 2.0, 0, 150);
+    row.camera_status = lastVals.data_rate_mbps > 5 ? 'ON' : 'OFF';
+  } else {
+    let plr = nudge('packet_loss_rate', 0.001, 0, 0.02);
+    if (isAnomaly) { plr = 0.055 + Math.random()*0.02; lastVals.packet_loss_rate = plr; }
+    row.uplink_snr = nudge('uplink_snr', 0.3, 5, 25);
+    row.downlink_snr = nudge('downlink_snr', 0.3, 5, 25);
+    row.packet_loss_rate = +plr.toFixed(5);
+  }
+
+  /* PL/SQL TRIGGER SIMULATION */
+  const triggered = [];
+  if (row.battery_voltage !== null && row.battery_voltage < 25.5) {
+    const sev = row.battery_voltage < 24 ? 'CRITICAL' : 'WARNING';
+    triggered.push({type:'LOW_BATTERY', sev, msg:`Battery ${row.battery_voltage.toFixed(3)}V below 25.5V`, field:'battery_voltage', val:row.battery_voltage});
+    row.is_anomaly = 1;
+  }
+  if (row.bus_temp !== null && row.bus_temp > 65) {
+    const sev = row.bus_temp > 72 ? 'CRITICAL' : 'WARNING';
+    triggered.push({type:'OVER_TEMP', sev, msg:`Bus temp ${row.bus_temp.toFixed(1)}°C exceeds 65°C`, field:'bus_temp', val:row.bus_temp});
+    row.is_anomaly = 1;
+  }
+  if (row.packet_loss_rate !== null && row.packet_loss_rate > 0.05) {
+    triggered.push({type:'HIGH_PKT_LOSS', sev:'WARNING', msg:`Packet loss ${(row.packet_loss_rate*100).toFixed(2)}% > 5%`, field:'packet_loss_rate', val:row.packet_loss_rate});
+    row.is_anomaly = 1;
+  }
+
+  triggered.forEach(t => {
+    alertIdSeq++;
+    anomalyCount++;
+    alasql('INSERT INTO alerts VALUES ?', [{
+      alert_id: alertIdSeq, packet_id: id,
+      satellite_id: 'SAT-IND-01', alert_type: t.type,
+      severity: t.sev, message: t.msg,
+      field_name: t.field, field_value: t.val,
+      triggered_at: now
+    }]);
+    addAlert(t, now);
+  });
+
+  alasql('INSERT INTO telemetry VALUES ?', [row]);
+  return {row, isAnomaly: row.is_anomaly === 1, sub};
+}
+
+/* ============================================================
+   UI UPDATES
+   ============================================================ */
+function addAlert(t, ts) {
+  const list = document.getElementById('alerts-list');
+  if (list.querySelector('.no-results')) list.innerHTML = '';
+  const cls = t.sev === 'CRITICAL' ? 'crit' : 'warn';
+  const div = document.createElement('div');
+  div.className = `alert-item ${cls}`;
+  div.innerHTML = `<div class="alert-time">${ts.slice(11,23)} UTC | PKT #${seq}</div>${t.type}: ${t.msg}`;
+  list.insertBefore(div, list.firstChild);
+  while (list.children.length > 40) list.removeChild(list.lastChild);
+  document.getElementById('alert-count').textContent = alertIdSeq;
+}
+
+function addToStream(row, isAnomaly, sub) {
+  const body = document.getElementById('stream-body');
+  const span = document.createElement('span');
+  const display = {};
+  ['packet_id','sequence_number','timestamp_utc','satellite_id','subsystem'].forEach(k=>{if(row[k]!==null&&row[k]!==undefined)display[k]=row[k];});
+  const tel = {};
+  ['battery_voltage','solar_panel_current','battery_temp','bus_temp','payload_temp',
+   'gyro_x','gyro_y','gyro_z','attitude_mode','camera_status','data_rate_mbps',
+   'uplink_snr','downlink_snr','packet_loss_rate'].forEach(k=>{if(row[k]!==null)tel[k]=row[k];});
+  display.telemetry = tel;
+  display.crc_status = 'OK';
+  span.className = `sp ${isAnomaly ? 'anomaly' : sub}`;
+  span.textContent = JSON.stringify(display);
+  body.appendChild(span);
+  while (body.children.length > 80) body.removeChild(body.firstChild);
+  body.scrollTop = body.scrollHeight;
+  document.getElementById('pkt-count').textContent = `PKT #${seq}`;
+}
+
+const sparkMax = 40;
+function pushSpark(key, val) {
+  sparkData[key].push(val);
+  if (sparkData[key].length > sparkMax) sparkData[key].shift();
+}
+
+function drawSparkline(id, data, color) {
+  const c = document.getElementById(id);
+  if (!c || !data.length) return;
+  const w = c.offsetWidth * devicePixelRatio || 200;
+  const h = c.offsetHeight * devicePixelRatio || 50;
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0,0,w,h);
+  const mn = Math.min(...data), mx = Math.max(...data);
+  const rng = mx - mn || 1;
+  ctx.beginPath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  data.forEach((v,i) => {
+    const x = (i/(sparkMax-1))*w;
+    const y = h - ((v-mn)/rng)*(h*0.8) - h*0.1;
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+}
+
+function updateMetrics(row, sub) {
+  const setVal = (id, mcId, val, unit, lo, hi) => {
+    if (val === null) return;
+    const el = document.getElementById(id);
+    const mc = document.getElementById(mcId);
+    el.textContent = unit ? val.toFixed(typeof unit==='number'?unit:2) : val;
+    const pct = (val-lo)/(hi-lo);
+    el.className = 'metric-val ' + (pct > 0.9 || pct < 0.05 ? 'danger' : pct > 0.75 ? 'warn' : 'ok');
+    mc.classList.add('updated');
+    setTimeout(()=>mc.classList.remove('updated'),400);
+  };
+  if (sub==='POWER') {
+    setVal('mv-batt','mc-batt',row.battery_voltage,3,26,29.5);
+    setVal('mv-solar','mc-solar',row.solar_panel_current,2,0,8);
+    setVal('mv-btemp','mc-btemp',row.battery_temp,1,-5,45);
+    pushSpark('batt',row.battery_voltage||0);
+    pushSpark('solar',row.solar_panel_current||0);
+    pushSpark('btemp',row.battery_temp||0);
+    drawSparkline('sp-batt',sparkData.batt,'#2ed573');
+    drawSparkline('sp-solar',sparkData.solar,'#00e5a0');
+    drawSparkline('sp-btemp',sparkData.btemp,'#54d4e8');
+  }
+  if (sub==='THERMAL') {
+    setVal('mv-bustemp','mc-bustemp',row.bus_temp,1,-10,65);
+    pushSpark('bustemp',row.bus_temp||0);
+    drawSparkline('sp-bustemp',sparkData.bustemp,'#54d4e8');
+  }
+  if (sub==='COMMS') {
+    setVal('mv-snr','mc-snr',row.downlink_snr,1,5,25);
+    setVal('mv-loss','mc-loss',row.packet_loss_rate,4,0,0.05);
+    pushSpark('snr',row.downlink_snr||0);
+    pushSpark('loss',(row.packet_loss_rate||0)*1000);
+    drawSparkline('sp-snr',sparkData.snr,'#60a5fa');
+    drawSparkline('sp-loss',sparkData.loss,'#f5a623');
+  }
+  document.getElementById('last-sub').textContent = sub;
+}
+
+let t0 = Date.now(), pktsInWindow = 0;
+function updateHeader() {
+  document.getElementById('h-ingested').textContent = totalIngested.toLocaleString();
+  document.getElementById('h-anomalies').textContent = anomalyCount;
+  const elapsed = (Date.now()-t0)/1000;
+  const rate = (totalIngested/elapsed).toFixed(1);
+  document.getElementById('h-rate').textContent = rate+'/s';
+  const sizeKB = (totalIngested * 0.42).toFixed(1);
+  document.getElementById('h-dbsize').textContent = sizeKB+' KB';
+  document.getElementById('db-rows').textContent = totalIngested;
+  document.getElementById('db-size2').textContent = sizeKB+' KB';
+  document.getElementById('db-anom').textContent = anomalyCount;
+  document.getElementById('db-alerts').textContent = alertIdSeq;
+  const pct = Math.min(99, totalIngested/5);
+  document.getElementById('part-fill').style.width = pct+'%';
+  document.getElementById('pp-demod').textContent = totalIngested+' pkts';
+  document.getElementById('pp-insert').textContent = totalIngested+' rows';
+  document.getElementById('pp-alert').textContent = alertIdSeq+' fired';
+  document.getElementById('throughput-fill').style.width = Math.min(100,parseFloat(rate)*10)+'%';
+}
+
+/* ============================================================
+   GLOBE + ORBIT ANIMATION
+   ============================================================ */
+const gc = document.getElementById('globe-canvas');
+const gctx = gc.getContext('2d');
+let satAngle = 0;
+const STARS = Array.from({length:120},()=>({
+  x:Math.random(),y:Math.random(),
+  r:Math.random()*1.1+0.3,a:Math.random()*0.6+0.3
+}));
+
+function drawGlobe() {
+  const w=gc.width,h=gc.height;
+  gctx.clearRect(0,0,w,h);
+  gctx.fillStyle='#04060f'; gctx.fillRect(0,0,w,h);
+  STARS.forEach(s=>{
+    gctx.beginPath(); gctx.arc(s.x*w,s.y*h,s.r,0,Math.PI*2);
+    gctx.fillStyle=`rgba(200,220,255,${s.a})`; gctx.fill();
+  });
+  const cx=w/2,cy=h/2,r=Math.min(w,h)*0.30;
+  const grd=gctx.createRadialGradient(cx-r*.3,cy-r*.3,r*.05,cx,cy,r);
+  grd.addColorStop(0,'#1a4ea6'); grd.addColorStop(.5,'#0d3070');
+  grd.addColorStop(.8,'#081a50'); grd.addColorStop(1,'#020c1e');
+  gctx.beginPath(); gctx.arc(cx,cy,r,0,Math.PI*2);
+  gctx.fillStyle=grd; gctx.fill();
+  gctx.save(); gctx.beginPath(); gctx.arc(cx,cy,r,0,Math.PI*2); gctx.clip();
+  const lp=[{x:-.3,y:-.15,rx:.28,ry:.20},{x:.05,y:-.05,rx:.18,ry:.26},
+             {x:-.55,y:.18,rx:.20,ry:.16},{x:.30,y:.10,rx:.14,ry:.12},
+             {x:-.10,y:.30,rx:.22,ry:.12}];
+  lp.forEach(p=>{
+    gctx.beginPath();
+    gctx.ellipse(cx+p.x*r,cy+p.y*r,p.rx*r,p.ry*r,0,0,Math.PI*2);
+    gctx.fillStyle='#1e6b3a'; gctx.fill();
+  });
+  gctx.beginPath();
+  gctx.ellipse(cx,cy-r*.86,r*.45,r*.14,0,0,Math.PI*2);
+  gctx.fillStyle='#c8ddf5'; gctx.globalAlpha=.7; gctx.fill(); gctx.globalAlpha=1;
+  gctx.restore();
+  gctx.beginPath(); gctx.arc(cx,cy,r,0,Math.PI*2);
+  gctx.strokeStyle='rgba(100,160,255,0.25)'; gctx.lineWidth=1.5; gctx.stroke();
+  const atm=gctx.createRadialGradient(cx,cy,r*.94,cx,cy,r*1.10);
+  atm.addColorStop(0,'rgba(100,180,255,0.18)'); atm.addColorStop(1,'rgba(100,180,255,0)');
+  gctx.beginPath(); gctx.arc(cx,cy,r*1.10,0,Math.PI*2); gctx.fillStyle=atm; gctx.fill();
+  const or=r*1.55;
+  gctx.save(); gctx.translate(cx,cy); gctx.rotate(0.38);
+  gctx.beginPath();
+  gctx.ellipse(0,0,or,or*.32,0,0,Math.PI*2);
+  gctx.strokeStyle='rgba(0,229,160,0.2)'; gctx.lineWidth=1;
+  gctx.setLineDash([4,6]); gctx.stroke(); gctx.setLineDash([]);
+  const sx=Math.cos(satAngle)*or, sy=Math.sin(satAngle)*or*.32;
+  for(let i=1;i<=20;i++){
+    const ta=satAngle-(i*.04);
+    gctx.beginPath();
+    gctx.arc(Math.cos(ta)*or,Math.sin(ta)*or*.32,1.5,0,Math.PI*2);
+    gctx.fillStyle=`rgba(0,229,160,${(20-i)/20*.5})`; gctx.fill();
+  }
+  gctx.beginPath(); gctx.arc(sx,sy,5,0,Math.PI*2);
+  gctx.fillStyle='#4af7b0';
+  gctx.shadowColor='#4af7b0'; gctx.shadowBlur=12; gctx.fill(); gctx.shadowBlur=0;
+  gctx.save(); gctx.translate(sx,sy); gctx.rotate(satAngle+Math.PI/2);
+  gctx.fillStyle='#a0f0d0';
+  gctx.fillRect(-10,-2,20,3); gctx.fillRect(-2,-8,3,15);
+  gctx.restore(); gctx.restore();
+}
+
+function resizeGlobe() {
+  gc.width = gc.offsetWidth*devicePixelRatio;
+  gc.height = gc.offsetHeight*devicePixelRatio;
+}
+resizeGlobe();
+window.addEventListener('resize', resizeGlobe);
+
+function animLoop() {
+  satAngle += 0.012;
+  drawGlobe();
+  requestAnimationFrame(animLoop);
+}
+animLoop();
+
+/* ============================================================
+   MAIN INGESTION LOOP
+   ============================================================ */
+setInterval(() => {
+  const {row, isAnomaly, sub} = makePacket();
+  addToStream(row, isAnomaly, sub);
+  updateMetrics(row, sub);
+  updateHeader();
+  if (activeTab === 'live') renderLiveTable();
+  if (activeTab === 'stats') renderStats();
+}, 900);
+
+/* ============================================================
+   SQL QUERY ENGINE
+   ============================================================ */
+let activeTab = 'sql';
+let lastResults = [];
+
+function setTab(tab, el) {
+  activeTab = tab;
+  document.querySelectorAll('.qtab').forEach(t=>t.classList.remove('active'));
+  el.classList.add('active');
+  document.querySelectorAll('.tab-content').forEach(c=>c.style.display='none');
+  if (tab==='sql') document.getElementById('tab-sql').style.display='flex';
+  if (tab==='live') { document.getElementById('tab-live').style.display='block'; renderLiveTable(); }
+  if (tab==='stats') { document.getElementById('tab-stats').style.display='block'; renderStats(); }
+}
+
+function setQuery(q) { document.getElementById('sql-editor').value = q; }
+
+function runQuery() {
+  const sql = document.getElementById('sql-editor').value.trim();
+  if (!sql) return;
+  const t0q = performance.now();
+  try {
+    const results = alasql(sql);
+    const elapsed = (performance.now()-t0q).toFixed(1);
+    document.getElementById('q-time').textContent = `${elapsed}ms · ${Array.isArray(results)?results.length:1} rows`;
+    lastResults = Array.isArray(results) ? results : [results];
+    renderResultsTable(lastResults);
+  } catch(e) {
+    document.getElementById('query-results').innerHTML =
+      `<div class="no-results" style="color:#ff6b7a;">${e.message}</div>`;
+  }
+}
+
+function renderResultsTable(rows) {
+  if (!rows.length) {
+    document.getElementById('query-results').innerHTML = '<div class="no-results">No results</div>';
+    return;
+  }
+  const cols = Object.keys(rows[0]);
+  let html = '<table class="results-table"><thead><tr>';
+  cols.forEach(c => html += `<th>${c.toUpperCase()}</th>`);
+  html += '</tr></thead><tbody>';
+  rows.slice(0,200).forEach(row => {
+    html += '<tr>';
+    cols.forEach(c => {
+      let v = row[c];
+      if (v === null || v === undefined) v = '<span style="color:#2a4a3a">NULL</span>';
+      else if (typeof v === 'number') v = v.toString().length>8 ? v.toFixed(4) : v;
+      html += `<td>${v}</td>`;
+    });
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('query-results').innerHTML = html;
+}
+
+function clearResults() {
+  document.getElementById('query-results').innerHTML = '<div class="no-results">Results cleared</div>';
+  document.getElementById('q-time').textContent = '';
+  lastResults = [];
+}
+
+function exportCSV() {
+  if (!lastResults.length) return;
+  const cols = Object.keys(lastResults[0]);
+  let csv = cols.join(',') + '\n';
+  lastResults.forEach(r => csv += cols.map(c=>JSON.stringify(r[c]??'')).join(',') + '\n');
+  const a = document.createElement('a');
+  a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv);
+  a.download = `telemetry_export_${Date.now()}.csv`;
+  a.click();
+}
+
+function renderLiveTable() {
+  const rows = alasql('SELECT * FROM telemetry ORDER BY sequence_number DESC LIMIT 30');
+  let html = '<table class="results-table"><thead><tr><th>SEQ</th><th>SUBSYS</th><th>TIMESTAMP</th><th>BATT V</th><th>BUS°C</th><th>SNR</th><th>LOSS</th><th>ANOM</th></tr></thead><tbody>';
+  rows.forEach(r => {
+    const an = r.is_anomaly ? 'style="color:#ff6b7a"' : '';
+    html += `<tr ${an}>
+      <td>${r.sequence_number}</td>
+      <td>${r.subsystem}</td>
+      <td>${r.timestamp_utc.slice(11,23)}</td>
+      <td>${r.battery_voltage??'—'}</td>
+      <td>${r.bus_temp??'—'}</td>
+      <td>${r.downlink_snr??'—'}</td>
+      <td>${r.packet_loss_rate??'—'}</td>
+      <td>${r.is_anomaly?'⚠ YES':'OK'}</td>
+    </tr>`;
+  });
+  html += '</tbody></table>';
+  document.getElementById('live-table-wrap').innerHTML = html;
+}
+
+function renderStats() {
+  const bySubsys = alasql('SELECT subsystem, COUNT(*) AS cnt FROM telemetry GROUP BY subsystem');
+  const anomR = alasql('SELECT COUNT(*) AS cnt FROM telemetry WHERE is_anomaly = 1')[0]?.cnt || 0;
+  const total = totalIngested;
+  let html = `<div style="font-family:var(--mono);font-size:11px;color:var(--text1);">
+    <div style="margin-bottom:12px;color:var(--accent);font-size:12px;">SUBSYSTEM DISTRIBUTION</div>`;
+  bySubsys.forEach(r => {
+    const pct = total ? ((r.cnt/total)*100).toFixed(1) : 0;
+    const colors = {POWER:'#2ed573',THERMAL:'#54d4e8',ADCS:'#b794f4',PAYLOAD:'#fbbf24',COMMS:'#60a5fa'};
+    html += `<div style="margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:3px;">
+        <span style="color:${colors[r.subsystem]||'#fff'}">${r.subsystem}</span>
+        <span>${r.cnt} pkts (${pct}%)</span>
+      </div>
+      <div style="height:4px;background:var(--bg3);border-radius:2px;">
+        <div style="height:100%;width:${pct}%;background:${colors[r.subsystem]||'#fff'};border-radius:2px;"></div>
+      </div>
+    </div>`;
+  });
+  html += `<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+    <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span>Total packets</span><span style="color:var(--text0)">${total}</span></div>
+    <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span>Anomalies</span><span style="color:var(--warn)">${anomR}</span></div>
+    <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span>Anomaly rate</span><span style="color:var(--warn)">${total?(anomR/total*100).toFixed(2):0}%</span></div>
+    <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span>Alerts fired</span><span style="color:var(--danger)">${alertIdSeq}</span></div>
+    <div style="display:flex;justify-content:space-between;"><span>Est. DB size</span><span style="color:var(--accent2)">${(total*0.42).toFixed(1)} KB</span></div>
+  </div></div>`;
+  document.getElementById('stats-content').innerHTML = html;
+}
+
+/* ============================================================
+   MODAL
+   ============================================================ */
+function showPlSQL() { document.getElementById('plsql-modal').classList.add('open'); }
+function closePlSQL() { document.getElementById('plsql-modal').classList.remove('open'); }
+document.getElementById('plsql-modal').addEventListener('click', e => {
+  if (e.target === document.getElementById('plsql-modal')) closePlSQL();
+});
+</script>
+</body>
+</html>
